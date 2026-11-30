@@ -20,6 +20,14 @@ import { basename, dirname, extname, join, normalize, sep } from "node:path";
 import { Readable } from "node:stream";
 import { resolveAudioSource, resolveVideoSource } from "./audio-sources";
 import {
+  canonicalModel,
+  connectedProviders,
+  DEFAULT_AGENT_MODEL,
+  modelForProviders,
+  providerForModel,
+  type ConnectedProviders,
+} from "../shared/models";
+import {
   assertSlug,
   assetKindFor,
   AUDIO_EXT,
@@ -74,7 +82,7 @@ const TRANSCRIBE_SCRIPT = join(SCRIPTS_DIR, "transcribe.mjs");
 // the active model and Generate can route to the LLM path vs the offline baseline.
 function llmInfo(): { provider: string; model: string; configured: boolean } {
   const provider = (process.env["APERTURE_LLM_PROVIDER"] || "openai").toLowerCase();
-  const model = process.env["APERTURE_LLM_MODEL"] || "gpt-5.5";
+  const model = process.env["APERTURE_LLM_MODEL"] || DEFAULT_AGENT_MODEL;
   const baseURL = process.env["APERTURE_LLM_BASE_URL"];
   // Mirror llm.mjs exactly: only the generic key or the provider-matching one
   // (no cross-provider fallback that would misroute a key to the wrong host).
@@ -181,10 +189,16 @@ interface AppSettings {
 type PublicSettings = Omit<AppSettings, "agentApiKey" | "elevenLabsApiKey"> & {
   hasAgentKey: boolean;
   hasElevenLabsKey: boolean;
+  agentProviders: ConnectedProviders;
 };
 function publicSettings(s: AppSettings): PublicSettings {
   const { agentApiKey, elevenLabsApiKey, ...rest } = s;
-  return { ...rest, hasAgentKey: Boolean(agentApiKey), hasElevenLabsKey: Boolean(elevenLabsApiKey) };
+  return {
+    ...rest,
+    hasAgentKey: Boolean(agentApiKey),
+    hasElevenLabsKey: Boolean(elevenLabsApiKey),
+    agentProviders: providersFor(agentApiKey),
+  };
 }
 const SETTINGS_PATH = join(app.getPath("userData"), "settings.json");
 function readSettings(): AppSettings {
@@ -203,7 +217,10 @@ function readSettings(): AppSettings {
     exportFps: oneOf(s.exportFps, ["project", "24", "30", "60"] as const, "project"),
     exportResolution: oneOf(s.exportResolution, ["project", "1080", "720"] as const, "project"),
     exportCompression: oneOf(s.exportCompression, ["social", "high", "max"] as const, "social"),
-    agentModel: typeof s.agentModel === "string" && s.agentModel ? s.agentModel : "gpt-5.5",
+    agentModel: resolveAgentModel(
+      typeof s.agentModel === "string" && s.agentModel ? s.agentModel : undefined,
+      typeof s.agentApiKey === "string" && s.agentApiKey ? s.agentApiKey : undefined,
+    ),
     agentApiKey: typeof s.agentApiKey === "string" && s.agentApiKey ? s.agentApiKey : undefined,
     reasoningEffort: oneOf(s.reasoningEffort, ["low", "medium", "high"] as const, "low"),
     elevenLabsApiKey:
@@ -213,6 +230,7 @@ function readSettings(): AppSettings {
 }
 function writeSettings(patch: Partial<AppSettings>): AppSettings {
   const next = { ...readSettings(), ...patch };
+  if (!envLocked.model) next.agentModel = modelForProviders(next.agentModel, providersFor(next.agentApiKey));
   try {
     writeFileAtomic(SETTINGS_PATH, `${JSON.stringify(next, null, 2)}\n`);
   } catch {
@@ -235,11 +253,27 @@ const envLocked = {
   effort: "APERTURE_REASONING_EFFORT" in process.env,
   elevenLabsKey: Boolean(process.env["ELEVENLABS_API_KEY"]),
 };
+function providersFor(agentApiKey?: string): ConnectedProviders {
+  return connectedProviders({
+    openaiKey: process.env["OPENAI_API_KEY"],
+    anthropicKey: process.env["ANTHROPIC_API_KEY"],
+    genericKey: envLocked.apiKey ? process.env["APERTURE_LLM_API_KEY"] : undefined,
+    settingsKey: agentApiKey,
+    settingsKeyIgnored: envLocked.apiKey,
+  });
+}
+
+function resolveAgentModel(stored: string | undefined, agentApiKey: string | undefined): string {
+  const id = canonicalModel(stored);
+  if (envLocked.model) return process.env["APERTURE_LLM_MODEL"] || stored || id;
+  return modelForProviders(id, providersFor(agentApiKey));
+}
+
 function applyAgentEnv(s: AppSettings): void {
   if (!envLocked.model) {
     process.env["APERTURE_LLM_MODEL"] = s.agentModel;
     if (!envLocked.provider) {
-      process.env["APERTURE_LLM_PROVIDER"] = s.agentModel.startsWith("claude") ? "anthropic" : "openai";
+      process.env["APERTURE_LLM_PROVIDER"] = providerForModel(s.agentModel);
     }
   }
   if (!envLocked.apiKey) {
@@ -1266,16 +1300,30 @@ function runScriptArgs(
     });
     let output = "";
     let stderr = "";
+    let stdoutBuf = "";
+    const dispatchLine = (line: string) => {
+      if (event.sender.isDestroyed()) return;
+      const thought = line.match(/^THOUGHT (.+)$/);
+      if (thought) {
+        event.sender.send(`${channelPrefix}:thought`, thought[1].trim().slice(0, 500));
+        return;
+      }
+      const progress = line.match(/PROGRESS (\d+)/);
+      if (progress) event.sender.send(`${channelPrefix}:progress`, Number(progress[1]));
+      const phase = line.match(/PHASE (.+)/);
+      if (phase) event.sender.send(`${channelPrefix}:phase`, phase[1].trim());
+      const done = line.match(/DONE (.+)/);
+      if (done) output = done[1].trim();
+    };
     child.stdout.on("data", (chunk: Buffer) => {
       const text = chunk.toString();
       runLog.append(text);
-      for (const line of text.split("\n")) {
-        const progress = line.match(/PROGRESS (\d+)/);
-        if (progress) event.sender.send(`${channelPrefix}:progress`, Number(progress[1]));
-        const phase = line.match(/PHASE (.+)/);
-        if (phase) event.sender.send(`${channelPrefix}:phase`, phase[1].trim());
-        const done = line.match(/DONE (.+)/);
-        if (done) output = done[1].trim();
+      stdoutBuf += text;
+      let nl = stdoutBuf.indexOf("\n");
+      while (nl >= 0) {
+        dispatchLine(stdoutBuf.slice(0, nl).replace(/\r$/, ""));
+        stdoutBuf = stdoutBuf.slice(nl + 1);
+        nl = stdoutBuf.indexOf("\n");
       }
     });
     child.stderr.on("data", (chunk: Buffer) => {
@@ -1284,6 +1332,8 @@ function runScriptArgs(
       runLog.append(text);
     });
     child.on("close", (code) => {
+      if (stdoutBuf.trim()) dispatchLine(stdoutBuf);
+      stdoutBuf = "";
       runLog.close(code);
       if (code === 0) {
         logger.info(`script ${channelPrefix} ok`);

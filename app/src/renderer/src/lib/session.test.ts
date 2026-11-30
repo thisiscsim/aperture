@@ -3,10 +3,12 @@ import { DEFAULT_COMPOSER_SETTINGS } from "./composer";
 import {
   appendAssistantItem,
   appendAssistantTurn,
+  appendThought,
   appendUserTurn,
   buildRunArgs,
   completeAssistantTurn,
   emptySession,
+  groupTurnItems,
   markCritiqueApplied,
   toSessionSettings,
   upsertAssistantStatus,
@@ -35,6 +37,35 @@ describe("session turn builders", () => {
     if (turn.role !== "assistant") throw new Error("expected assistant turn");
     expect(turn.items).toHaveLength(2);
     expect(turn.items[1]).toMatchObject({ type: "status", label: "editing with gpt-5.5" });
+  });
+
+  it("grows the current thought in place, then starts a new step", () => {
+    let s = appendAssistantTurn(emptySession(), "generation");
+    s = appendThought(s, "the opening frame should");
+    s = appendThought(s, "the opening frame should be the widest shot.");
+    s = appendThought(s, "then tighten the middle around the title.");
+    const turn = s.turns[0];
+    if (turn.role !== "assistant") throw new Error("expected assistant turn");
+    expect(turn.items.map((item) => (item.type === "status" ? item.label : item.type))).toEqual([
+      "The opening frame should be the widest shot.",
+      "Then tighten the middle around the title.",
+    ]);
+  });
+
+  it("appendThought stacks steps and drops the oldest past the cap", () => {
+    let s = appendAssistantTurn(emptySession(), "generation");
+    s = appendThought(s, "assembling baseline");
+    s = appendThought(s, "assembling baseline");
+    s = appendThought(s, "editing with openai/gpt-6.2-sol");
+    for (let i = 0; i < 20; i++) s = appendThought(s, `thought number ${i} keeps the chain moving forward`);
+    const turn = s.turns[0];
+    if (turn.role !== "assistant") throw new Error("expected assistant turn");
+    const thoughts = turn.items.filter((item) => item.type === "status" && item.icon === "thinking");
+    expect(thoughts).toHaveLength(16);
+    expect(thoughts[0]).toMatchObject({ label: "Thought number 4 keeps the chain moving forward" });
+    expect(thoughts.at(-1)).toMatchObject({ label: "Thought number 19 keeps the chain moving forward" });
+    const lines = thoughts.flatMap((item) => (item.type === "status" ? [item.label] : []));
+    expect(groupTurnItems(turn.items)).toEqual([expect.objectContaining({ kind: "thoughts", lines })]);
   });
 
   it("completeAssistantTurn clears pending and records errors as a status item", () => {

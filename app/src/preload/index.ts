@@ -38,6 +38,8 @@ export interface AppSettings {
 export type PublicSettings = Omit<AppSettings, "agentApiKey" | "elevenLabsApiKey"> & {
   hasAgentKey: boolean;
   hasElevenLabsKey: boolean;
+  /** Which LLM APIs currently have a key. The model picker is filtered to these. */
+  agentProviders: { openai: boolean; anthropic: boolean };
 };
 
 export interface VoiceSummary {
@@ -293,6 +295,12 @@ const api = {
     const listener = (_e: IpcRendererEvent, phase: string) => cb(phase);
     ipcRenderer.on(`${prefix}:phase`, listener);
     return () => ipcRenderer.removeListener(`${prefix}:phase`, listener);
+  },
+  /** Reasoning lines (`THOUGHT …`) streamed while a run is in progress. */
+  onThought: (prefix: string, cb: (thought: string) => void): (() => void) => {
+    const listener = (_e: IpcRendererEvent, thought: string) => cb(thought);
+    ipcRenderer.on(`${prefix}:thought`, listener);
+    return () => ipcRenderer.removeListener(`${prefix}:thought`, listener);
   },
 };
 

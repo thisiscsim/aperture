@@ -16,6 +16,7 @@ const ARRAY_RETURNING = new Set([
 const SUBSCRIPTIONS = new Set([
   "onProgress",
   "onPhase",
+  "onThought",
   "onProjectChanged",
   "onExportProgress",
   "onExportPhase",
@@ -25,7 +26,7 @@ function makeFn(prop: string) {
   if (prop === "getPathForFile") return vi.fn(() => "");
   if (SUBSCRIPTIONS.has(prop)) return vi.fn(() => () => {});
   if (prop === "generateMode")
-    return vi.fn(async () => ({ mode: "baseline", provider: "openai", model: "gpt-5.5" }));
+    return vi.fn(async () => ({ mode: "baseline", provider: "openai", model: "gpt-6.2-sol" }));
   if (prop === "loadMeta") return vi.fn(async () => ({}));
   if (ARRAY_RETURNING.has(prop)) return vi.fn(async () => []);
   return vi.fn(async () => null);

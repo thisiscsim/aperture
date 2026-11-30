@@ -1,5 +1,6 @@
 import type { Session, SessionAttachment, SessionItem, SessionSettings } from "@reel/edl";
 import type { RunArgs } from "../../../preload";
+import { presentThought } from "../../../shared/models";
 import type { ComposerSettings } from "./composer";
 
 /**
@@ -75,6 +76,59 @@ export function appendAssistantItem(session: Session, item: SessionItem): Sessio
     ...session,
     turns: [...session.turns.slice(0, -1), { ...last, items: [...last.items, item] }],
   };
+}
+
+const MAX_THOUGHTS = 16;
+
+/**
+ * Append a chain-of-thought step to the trailing assistant turn. A longer
+ * version of the current step replaces it (the line grows while the model is
+ * still on that thought). Duplicates are ignored, and the oldest steps fall
+ * off past the cap so a long stream can't crowd out the finished cut.
+ */
+export function appendThought(session: Session, label: string): Session {
+  const text = presentThought(label).slice(0, 500);
+  if (!text) return session;
+  const last = session.turns[session.turns.length - 1];
+  if (!last || last.role !== "assistant") return session;
+  const items = [...last.items];
+  const tail = items[items.length - 1];
+  if (tail?.type === "status" && tail.icon === "thinking") {
+    if (tail.label === text || text.startsWith(tail.label)) {
+      if (tail.label === text) return session;
+      items[items.length - 1] = { ...tail, label: text };
+      return { ...session, turns: [...session.turns.slice(0, -1), { ...last, items }] };
+    }
+  }
+  items.push({ type: "status", icon: "thinking", label: text });
+  const thinkingAt = items.flatMap((item, index) =>
+    item.type === "status" && item.icon === "thinking" ? [index] : [],
+  );
+  const drop = new Set(thinkingAt.slice(0, Math.max(0, thinkingAt.length - MAX_THOUGHTS)));
+  const capped = drop.size > 0 ? items.filter((_, index) => !drop.has(index)) : items;
+  return {
+    ...session,
+    turns: [...session.turns.slice(0, -1), { ...last, items: capped }],
+  };
+}
+
+export type TurnBlock =
+  { kind: "thoughts"; lines: string[]; start: number } | { kind: "item"; item: SessionItem; index: number };
+
+/** Group consecutive thinking statuses into one chain; everything else stays in order. */
+export function groupTurnItems(items: SessionItem[]): TurnBlock[] {
+  const blocks: TurnBlock[] = [];
+  items.forEach((item, index) => {
+    if (item.type === "status" && item.icon === "thinking") {
+      const prev = blocks[blocks.length - 1];
+      if (prev?.kind === "thoughts")
+        blocks[blocks.length - 1] = { ...prev, lines: [...prev.lines, item.label] };
+      else blocks.push({ kind: "thoughts", lines: [item.label], start: index });
+      return;
+    }
+    blocks.push({ kind: "item", item, index });
+  });
+  return blocks;
 }
 
 /**

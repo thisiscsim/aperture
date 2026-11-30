@@ -3,6 +3,7 @@ import type { SessionAttachment, SessionItem, SessionTurn } from "@reel/edl";
 import { useEditor } from "../../store";
 import { DEFAULT_COMPOSER_SETTINGS, type ComposerSettings } from "../../lib/composer";
 import { pathsFrom } from "../../lib/files";
+import { groupTurnItems } from "../../lib/session";
 import { Composer, type ComposerReference } from "../composer/Composer";
 import { Button, Icon, ShaderOrb, Thumbnail, type IconName } from "../ui";
 
@@ -236,6 +237,7 @@ function Turn({
       </div>
     );
   }
+  const blocks = groupTurnItems(turn.items);
   return (
     <>
       {joined && (
@@ -249,17 +251,119 @@ function Turn({
         </div>
       )}
       <div className="create-assistant">
-        {turn.items.map((item, i) => (
-          <TurnItem key={i} item={item} itemIndex={i} turnIndex={turnIndex} slug={slug} />
-        ))}
-        {turn.pending && turn.items.length === 0 && (
-          <div className="create-status">
-            <ShaderOrb type={turn.agent} size={16} spinning />
-            <span>Thinking…</span>
-          </div>
+        {blocks.map((block, i) =>
+          block.kind === "thoughts" ? (
+            <ThoughtChain
+              key={`thoughts-${block.start}`}
+              lines={block.lines}
+              live={turn.pending && i === blocks.length - 1}
+              startedAt={turn.at}
+              agent={turn.agent}
+            />
+          ) : (
+            <TurnItem
+              key={block.index}
+              item={block.item}
+              itemIndex={block.index}
+              turnIndex={turnIndex}
+              slug={slug}
+            />
+          ),
+        )}
+        {turn.pending && blocks.length === 0 && (
+          <ThoughtChain lines={[]} live startedAt={turn.at} agent={turn.agent} />
         )}
       </div>
     </>
+  );
+}
+
+function useElapsed(live: boolean, startedAt: string): number {
+  const start = Date.parse(startedAt) || Date.now();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!live) return;
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [live]);
+  if (!live) return 0;
+  return Math.max(0, Math.floor((now - start) / 1000));
+}
+
+/**
+ * Chain of thought for an in-progress (or just finished) run. Steps append as
+ * the script reports them; the latest step stays live so the turn doesn't sit
+ * on a single frozen "Thinking" line.
+ */
+function ThoughtChain({
+  lines,
+  live,
+  startedAt,
+  agent,
+}: {
+  lines: string[];
+  live: boolean;
+  startedAt: string;
+  agent: "generation" | "critique";
+}): JSX.Element {
+  const [open, setOpen] = useState(live);
+  const wasLive = useRef(live);
+  const elapsed = useElapsed(live, startedAt);
+
+  useEffect(() => {
+    if (live) setOpen(true);
+    else if (wasLive.current) setOpen(false);
+    wasLive.current = live;
+  }, [live]);
+
+  const title = live
+    ? elapsed > 0
+      ? `Thinking · ${elapsed}s`
+      : "Thinking"
+    : `Thought through ${lines.length} ${lines.length === 1 ? "step" : "steps"}`;
+
+  return (
+    <div className="create-thoughts">
+      <button
+        type="button"
+        className="create-thoughts-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <Icon
+          name="chevron-right-small"
+          size={14}
+          style={{ transform: open ? "rotate(90deg)" : undefined }}
+        />
+        {live ? <ShaderOrb type={agent} size={14} spinning /> : <Icon name="slide-add" size={14} />}
+        <span>{title}</span>
+      </button>
+      {open && (
+        <div className="create-thoughts-list">
+          {lines.length === 0 && live && (
+            <div className="create-thought live">
+              <span className="create-thought-dot" />
+              <span>
+                {agent === "critique" ? "Starting the review" : "Starting the cut"}
+                <span className="create-thought-caret" />
+              </span>
+            </div>
+          )}
+          {lines.map((line, i) => {
+            const isLive = live && i === lines.length - 1;
+            return (
+              <div key={`${i}-${line}`} className={`create-thought${isLive ? " live" : ""}`}>
+                <span className="create-thought-dot" />
+                <span>
+                  {line}
+                  {isLive && <span className="create-thought-caret" />}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }
 

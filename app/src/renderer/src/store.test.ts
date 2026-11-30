@@ -323,6 +323,44 @@ describe("submitCreate (session orchestration)", () => {
     expect(useEditor.getState().autotuning).toBe(false);
   });
 
+  it("appends phase and thought lines, then keeps them when the cut is ready", async () => {
+    let onPhase: ((phase: string) => void) | undefined;
+    let onThought: ((thought: string) => void) | undefined;
+    vi.mocked(window.api.onPhase).mockImplementationOnce((_prefix, cb) => {
+      onPhase = cb;
+      return () => {};
+    });
+    vi.mocked(window.api.onThought).mockImplementationOnce((_prefix, cb) => {
+      onThought = cb;
+      return () => {};
+    });
+    vi.mocked(window.api.generateProject).mockImplementation(async () => {
+      onPhase?.("assembling baseline");
+      onThought?.("the hook should open on the widest shot of the coast.");
+      return { ok: true };
+    });
+    vi.mocked(window.api.saveSession).mockResolvedValue({ ok: true });
+    useEditor.setState({
+      edl,
+      slug: "demo",
+      view: "editor",
+      session: { version: 1, turns: [] },
+      sessionBusy: false,
+      reloadProject: () => {},
+    });
+
+    await useEditor.getState().submitCreate({ text: "make it dreamy", settings });
+
+    const assistant = useEditor.getState().session?.turns[1];
+    if (assistant?.role !== "assistant") throw new Error("expected assistant turn");
+    expect(assistant.items.map((item) => (item.type === "status" ? item.label : item.type))).toEqual([
+      "Assembling baseline",
+      "The hook should open on the widest shot of the coast.",
+      expect.stringMatching(/^Generated the first cut/),
+      "text",
+    ]);
+  });
+
   it("passes adjust + notes when a cut already exists", async () => {
     const cutEdl = parseEdl({
       tracks: [{ id: "v", type: "video", clips: [{ id: "c1", assetId: "a", start: 0, in: 0, out: 4 }] }],

@@ -2,15 +2,14 @@
 // the model critiques the current cut and returns an improved edl.json plus a
 // 0-100 score and a one-line change note. We validate, write, log the score
 // trajectory to results.tsv, and stop on target/plateau/iteration cap.
-// Provider-agnostic (default GPT-5.5; see llm.mjs).
+// Provider-agnostic (default GPT-6.2 Sol; see llm.mjs).
 //
 // Run: `OPENAI_API_KEY=... node app/scripts/autotune-llm.mjs --slug <slug> [--iterations 3] [--target 88]`
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs";
-import { generateText } from "ai";
 import { parseEdl } from "@reel/edl";
-import { isLlmConfigured, llmConfig, resolveModel, reasoningEffort } from "./llm.mjs";
+import { generateWithThoughts, isLlmConfigured, llmConfig, resolveModel } from "./llm.mjs";
 import { ANIM_NAMES, extractJson, metrics, restoreAudioTracks, sanitizeEdl } from "./edl-util.mjs";
 import { resolveProjectDir } from "./lib/project-dir.mjs";
 import { arg, readMaybe, tsvCell } from "./lib/cli.mjs";
@@ -103,11 +102,10 @@ async function main() {
 
     let out;
     try {
-      const { text } = await generateText({
+      const text = await generateWithThoughts({
         model: llm,
         prompt,
         maxOutputTokens: 16000,
-        providerOptions: { openai: { reasoningEffort: reasoningEffort() } },
       });
       out = extractJson(text);
     } catch (err) {
