@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useEditor } from "../store";
+import { modelsForProviders } from "../../../shared/models";
 import { Button, Icon, IconButton } from "./ui";
 import { useEscapeKey } from "./ui/useEscapeKey";
 import { Divider, modelLabel, SettingRow, SettingSelect, Toggle } from "./settings/controls";
@@ -15,18 +16,17 @@ const TABS: { id: SettingsTab; label: string }[] = [
   { id: "voices", label: "Voices" },
 ];
 
-const MODELS = ["gpt-5.5", "gpt-5.5-mini", "claude-fable-5", "claude-sonnet-5"];
-
 const DEFAULTS: PublicSettings = {
   hwDecode: false,
   hwEncode: false,
   exportFps: "project",
   exportResolution: "project",
   exportCompression: "social",
-  agentModel: "gpt-5.5",
+  agentModel: "gpt-6.2-sol",
   reasoningEffort: "low",
   hasAgentKey: false,
   hasElevenLabsKey: false,
+  agentProviders: { openai: false, anthropic: false },
 };
 
 /** Settings dialog (Figma 14:1597 / 17:652 / 17:1812). */
@@ -177,14 +177,21 @@ export function SettingsModal({ onClose }: { onClose: () => void }): JSX.Element
                 sub={
                   locks.modelLocked
                     ? "Pinned by APERTURE_LLM_MODEL in .env.local"
-                    : "Model used for generation, critique and auto-improve"
+                    : settings.agentProviders.openai && settings.agentProviders.anthropic
+                      ? "OpenAI and Anthropic keys are connected"
+                      : settings.agentProviders.anthropic
+                        ? "Anthropic key is connected"
+                        : "Model used for generation, critique and auto-improve"
                 }
               >
                 <SettingSelect
                   value={settings.agentModel}
                   onChange={(v) => void update({ agentModel: v })}
                   disabled={locks.modelLocked}
-                  options={MODELS.map((m) => ({ value: m, label: modelLabel(m) }))}
+                  options={modelOptions(settings).map((m) => ({
+                    value: m.id,
+                    label: m.label,
+                  }))}
                 />
               </SettingRow>
               <div className="settings-key-row">
@@ -195,8 +202,10 @@ export function SettingsModal({ onClose }: { onClose: () => void }): JSX.Element
                     locks.keyLocked
                       ? "API key configured via .env.local"
                       : keySaved || settings.hasAgentKey
-                        ? "API key saved — enter a new key to replace it"
-                        : "Enter your OpenAI API Key"
+                        ? settings.agentProviders.anthropic && !settings.agentProviders.openai
+                          ? "Anthropic API key saved — enter a new key to replace it"
+                          : "OpenAI API key saved — enter a new key to replace it"
+                        : "Enter an OpenAI or Anthropic API key"
                   }
                   value={keyDraft}
                   disabled={locks.keyLocked}
@@ -521,6 +530,15 @@ function VoicesTab({
       )}
     </>
   );
+}
+
+function modelOptions(settings: PublicSettings): { id: string; label: string }[] {
+  const options = modelsForProviders(settings.agentProviders).map((model) => ({
+    id: model.id,
+    label: model.label,
+  }));
+  if (!settings.agentModel || options.some((model) => model.id === settings.agentModel)) return options;
+  return [...options, { id: settings.agentModel, label: modelLabel(settings.agentModel) }];
 }
 
 /** Gear button + modal in one — drop it into any bar (Home, editor header). */

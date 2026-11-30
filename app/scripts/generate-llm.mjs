@@ -1,5 +1,5 @@
 // LLM-backed first cut via a single structured-output call (cost-predictable),
-// provider-agnostic (default GPT-5.5; see llm.mjs for the escape hatch).
+// provider-agnostic (default GPT-6.2 Sol; see llm.mjs for the escape hatch).
 //
 // Flow: run the cheap local baseline (analyze.mjs) to probe clips and produce a
 // valid edl.json skeleton, then ask the model to REFINE it from prompt.md +
@@ -11,9 +11,8 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs";
 import { spawnSync } from "node:child_process";
-import { generateText } from "ai";
 import { parseEdl, parseStyleProfile } from "@reel/edl";
-import { isLlmConfigured, llmConfig, resolveModel, reasoningEffort } from "./llm.mjs";
+import { generateWithThoughts, isLlmConfigured, llmConfig, resolveModel } from "./llm.mjs";
 import { ANIM_NAMES, enforceStyle, extractJson, restoreAudioTracks, sanitizeEdl } from "./edl-util.mjs";
 import { resolveProjectDir } from "./lib/project-dir.mjs";
 import { arg, readMaybe, readJsonMaybe } from "./lib/cli.mjs";
@@ -267,13 +266,13 @@ async function main() {
   let lastError = "";
 
   for (let attempt = 0; attempt < 2 && !edl; attempt++) {
-    const { text } = await generateText({
+    if (attempt > 0) console.log("PHASE revising the edit");
+    // Reasoning models reject `temperature`. Effort comes from settings; the
+    // stream also prints THOUGHT lines so the editor can show the chain.
+    const text = await generateWithThoughts({
       model: llm,
       prompt,
       maxOutputTokens: MAX_OUTPUT_TOKENS,
-      // Reasoning models (e.g. gpt-5.5) reject `temperature`; keep effort modest
-      // for latency/cost. providerOptions is ignored by non-OpenAI providers.
-      providerOptions: { openai: { reasoningEffort: reasoningEffort() } },
     });
     try {
       const candidate = sanitizeEdl(extractJson(text));

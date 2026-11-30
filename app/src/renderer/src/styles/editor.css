@@ -531,6 +531,117 @@
   color: var(--ap-color-foreground-secondary);
 }
 
+.create-thoughts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ap-space-md);
+}
+
+.create-thoughts-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ap-space-md);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ap-color-foreground-secondary);
+  font-size: var(--ap-font-size-sm);
+  line-height: 16px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.create-thoughts-toggle:hover {
+  color: var(--ap-color-foreground-primary);
+}
+
+.create-thoughts-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ap-space-md);
+  margin-left: 7px;
+  padding-left: 14px;
+  border-left: 1px solid var(--ap-color-border-secondary);
+}
+
+.create-thought {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ap-space-md);
+  font-size: var(--ap-font-size-xs);
+  line-height: 16px;
+  color: var(--ap-color-foreground-secondary);
+  animation: create-thought-in 220ms ease;
+}
+
+.create-thought.live {
+  color: var(--ap-color-foreground-primary);
+}
+
+.create-thought-dot {
+  width: 6px;
+  height: 6px;
+  margin-top: 5px;
+  border-radius: var(--ap-radius-pill);
+  background: currentColor;
+  flex: none;
+}
+
+.create-thought.live .create-thought-dot {
+  animation: create-thought-pulse 1.2s ease-in-out infinite;
+}
+
+.create-thought-caret::after {
+  content: "";
+  display: inline-block;
+  width: 1.5em;
+  animation: create-thought-ellipsis 1.2s steps(4, end) infinite;
+}
+
+@keyframes create-thought-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes create-thought-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes create-thought-ellipsis {
+  0% {
+    content: "";
+  }
+  25% {
+    content: ".";
+  }
+  50% {
+    content: "..";
+  }
+  75% {
+    content: "...";
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .create-thought,
+  .create-thought.live .create-thought-dot,
+  .create-thought-caret::after {
+    animation: none;
+  }
+}
+
 .create-status.error {
   color: var(--ap-color-foreground-danger);
 }

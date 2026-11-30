@@ -1,15 +1,14 @@
 // LLM-backed critique. Reads the cut + prompt + style + benchmarks, scores it
 // (grounded in deterministic metrics so numbers aren't hallucinated), and writes
 // projects/<slug>/critique.json in the shape the editor's Critique panel renders.
-// Provider-agnostic (default GPT-5.5; see llm.mjs).
+// Provider-agnostic (default GPT-6.2 Sol; see llm.mjs).
 //
 // Run: `OPENAI_API_KEY=... node app/scripts/critique-llm.mjs --slug <slug>`
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs";
-import { generateText } from "ai";
 import { parseCritique, parseEdl } from "@reel/edl";
-import { isLlmConfigured, llmConfig, resolveModel, reasoningEffort } from "./llm.mjs";
+import { generateWithThoughts, isLlmConfigured, llmConfig, resolveModel } from "./llm.mjs";
 import { extractJson, metrics } from "./edl-util.mjs";
 import { resolveProjectDir } from "./lib/project-dir.mjs";
 import { arg, readMaybe } from "./lib/cli.mjs";
@@ -92,11 +91,10 @@ async function main() {
   const { provider, model } = llmConfig();
   console.log(`PHASE critiquing with ${provider}/${model}`);
 
-  const { text } = await generateText({
+  const text = await generateWithThoughts({
     model: resolveModel(),
     prompt: buildPrompt({ metricsJson, edlJson: edlRaw, promptMd, styleJson, benchmarksJson }),
     maxOutputTokens: 6000,
-    providerOptions: { openai: { reasoningEffort: reasoningEffort() } },
   });
 
   let raw;

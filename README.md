@@ -62,7 +62,7 @@ Scope note: this matches edit structure, captions, text, transitions, palette, a
 The AI steps use the Vercel AI SDK behind a provider-agnostic layer (`app/scripts/llm.mjs`). Configure it with a local, gitignored env file — copy `app/.env.local.example` to `app/.env.local`:
 
 ```bash
-# app/.env.local  (default: OpenAI GPT-5.5)
+# app/.env.local  (default: OpenAI GPT-6.2 Sol)
 OPENAI_API_KEY=sk-...
 ```
 
@@ -72,7 +72,7 @@ Escape hatch — rotate models/providers with no code change:
 
 ```bash
 APERTURE_LLM_PROVIDER=openai            # openai | anthropic | openai-compatible
-APERTURE_LLM_MODEL=gpt-5.5
+APERTURE_LLM_MODEL=gpt-6.2-sol          # gpt-6.1-terra | gpt-6.2-sol; Claude only with an Anthropic key
 APERTURE_LLM_BASE_URL=                  # e.g. http://localhost:11434/v1 for a self-hosted model
 APERTURE_LLM_API_KEY=                   # generic; overrides the provider-specific key
 ```

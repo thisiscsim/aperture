@@ -5,13 +5,13 @@ import type { ComposerSettings } from "./lib/composer";
 import {
   appendAssistantItem,
   appendAssistantTurn,
+  appendThought,
   appendUserTurn,
   buildRunArgs,
   completeAssistantTurn,
   emptySession,
   markCritiqueApplied,
   toSessionSettings,
-  upsertAssistantStatus,
 } from "./lib/session";
 
 export type PanelTab = "create" | "references" | "assets";
@@ -183,6 +183,22 @@ export interface ExportResult {
  * session:save handler after an update) must degrade to a log line — not an
  * unhandled rejection that toasts "Something failed" at the user mid-run.
  */
+/** Stream PHASE and THOUGHT lines into the open assistant turn as a chain of thought. */
+function subscribeRunFeed(prefix: string, slug: string): () => void {
+  const push = (label: string) => {
+    if (useEditor.getState().slug !== slug) return;
+    useEditor.setState({
+      session: appendThought(useEditor.getState().session ?? emptySession(), label),
+    });
+  };
+  const offPhase = window.api.onPhase(prefix, push);
+  const offThought = window.api.onThought(prefix, push);
+  return () => {
+    offPhase();
+    offThought();
+  };
+}
+
 function persistSession(slug: string, session: Session): void {
   void window.api
     ?.saveSession(slug, session)
@@ -492,16 +508,7 @@ export const useEditor = create<EditorState>()((set, get) => ({
     persistSession(slug, session);
 
     const prefix = mode === "generation" ? "generate" : "critique";
-    const offPhase = window.api.onPhase(prefix, (phase) => {
-      if (get().slug !== slug) return;
-      set({
-        session: upsertAssistantStatus(get().session ?? emptySession(), {
-          type: "status",
-          icon: "thinking",
-          label: phase,
-        }),
-      });
-    });
+    const offFeed = subscribeRunFeed(prefix, slug);
     const startedAt = Date.now();
 
     try {
@@ -518,7 +525,7 @@ export const useEditor = create<EditorState>()((set, get) => ({
         const secs = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
         const took = secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`;
         if (mode === "generation") {
-          s = upsertAssistantStatus(s, {
+          s = appendAssistantItem(s, {
             type: "status",
             icon: "generated",
             label: `Generated ${adjust ? "an updated" : "the first"} cut in ${took}`,
@@ -528,7 +535,7 @@ export const useEditor = create<EditorState>()((set, get) => ({
             text: "Done — the cut is on your timeline. Tell me what to change, or switch to Critique for a scored review.",
           });
         } else {
-          s = upsertAssistantStatus(s, {
+          s = appendAssistantItem(s, {
             type: "status",
             icon: "critiqued",
             label: `Critique completed in ${took}`,
@@ -561,7 +568,7 @@ export const useEditor = create<EditorState>()((set, get) => ({
         persistSession(slug, s);
       }
     } finally {
-      offPhase();
+      offFeed();
       if (get().slug === slug) {
         set({ sessionBusy: false, ...(mode === "generation" ? { generating: false } : {}) });
       }
@@ -573,24 +580,11 @@ export const useEditor = create<EditorState>()((set, get) => ({
 
     let session = markCritiqueApplied(get().session ?? emptySession(), turnIndex, itemIndex);
     session = appendAssistantTurn(session, "generation");
-    session = upsertAssistantStatus(session, {
-      type: "status",
-      icon: "thinking",
-      label: "applying the suggested fixes",
-    });
+    session = appendThought(session, "applying the suggested fixes");
     set({ session, sessionBusy: true, autotuning: true });
     persistSession(slug, session);
 
-    const offPhase = window.api.onPhase("autotune", (phase) => {
-      if (get().slug !== slug) return;
-      set({
-        session: upsertAssistantStatus(get().session ?? emptySession(), {
-          type: "status",
-          icon: "thinking",
-          label: phase,
-        }),
-      });
-    });
+    const offFeed = subscribeRunFeed("autotune", slug);
     const startedAt = Date.now();
 
     try {
@@ -602,7 +596,7 @@ export const useEditor = create<EditorState>()((set, get) => ({
       if (res.ok) {
         const secs = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
         const took = secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`;
-        s = upsertAssistantStatus(s, {
+        s = appendAssistantItem(s, {
           type: "status",
           icon: "generated",
           label: `Applied the suggested changes in ${took}`,
@@ -624,7 +618,7 @@ export const useEditor = create<EditorState>()((set, get) => ({
         persistSession(slug, s);
       }
     } finally {
-      offPhase();
+      offFeed();
       if (get().slug === slug) set({ sessionBusy: false, autotuning: false });
     }
   },
